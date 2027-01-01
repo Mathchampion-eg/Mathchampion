@@ -1,0 +1,156 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+</head>
+<body style="margin:0">
+<title>Math Champion Trial</title>
+<meta name="claude:search" content="Math Champion, a mental math practice game: numbers flash one at a time and the student types the result. Addition, subtraction, multiplication and division with adjustable speed and digits.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;800&display=swap">
+<style>
+/* layout: pickers, progress, big sum, four answers */
+:root{--bg:#f3efff;--fg:#2d1b55;--box:#ffffff;--accent:#9a6cf0;--ok:#1f9d63;--no:#d1435b;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#3a2a66;--fg:#f3efff;--box:#524085;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#3a2a66;--fg:#f3efff;--box:#524085;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:Cairo,Tahoma,sans-serif}
+main{max-width:440px;margin:auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px;text-align:center}
+h1{margin:0}
+.row[hidden]{display:none}
+.row{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin:8px 0}
+button{font:inherit;font-weight:800;background:var(--box);color:var(--fg);border:2px solid transparent;border-radius:12px;padding:8px 14px;cursor:pointer}
+button[aria-pressed="true"]{background:var(--accent);color:#fff}
+button:focus-visible{outline:3px solid var(--accent)}
+#q{font-size:3rem;font-weight:800;direction:ltr;margin:18px 0}
+#answers{display:flex;gap:10px;direction:ltr}
+#answers input{flex:1;min-width:0;font:inherit;font-size:1.8rem;font-weight:800;text-align:center;padding:10px;border-radius:12px;border:3px solid var(--accent);background:var(--box);color:var(--fg)}
+#answers input.ok{background:var(--ok);color:#fff}#answers input.no{background:var(--no);color:#fff}
+#set{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px 14px;background:#8a5ade;color:#fff;border-radius:14px;padding:12px}
+#set label{display:flex;flex-direction:column;text-align:start;font-size:.85rem;min-width:0}
+#set label:last-child{grid-column:1/-1}
+#set input,#set select{font:inherit;font-size:1.5rem;width:100%;min-width:0;background:transparent;color:#fff;border:0;border-bottom:2px solid #ffffffb0;border-radius:0;direction:ltr}
+#set option{color:#000;background:#fff}
+#set :focus-visible{outline:3px solid #ffe082}
+#msg{min-height:2em;font-size:1.2rem;margin:12px 0}
+#gift[hidden]{display:none}
+#gift{position:fixed;inset:0;z-index:20;display:grid;place-content:center;gap:8px;background:#2a1d4de6;color:#fff;overflow:hidden;padding:24px}
+#prize{font-size:6rem}
+#gift h2{margin:0}
+.drop{position:absolute;top:-50px;font-size:2rem;animation:fall 2.8s linear forwards;pointer-events:none}
+@keyframes fall{to{transform:translateY(110vh) rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.drop{display:none}}
+</style>
+<main dir="ltr" lang="en">
+<h1>Math Champion</h1>
+<div>Free trial</div>
+<div class="row" id="ops"></div>
+<div class="row"><button id="voice" type="button" aria-pressed="false">&#128264; Voice: Off</button></div>
+<div id="set">
+<label>Seconds &#9201;<select id="sec"><option>0.1</option><option>0.2</option><option>0.3</option><option>0.4</option><option selected>0.5</option><option>0.6</option><option>0.7</option><option>0.8</option><option>0.9</option><option>1</option><option>1.5</option><option>2</option><option>3</option></select></label>
+<label>Min digits<select id="dmin"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+<label>Max digits<select id="dmax"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+<label>Numbers count<select id="cnt"><option>3</option><option>5</option><option>7</option><option>10</option></select></label>
+</div>
+<div id="info"></div>
+<div id="goal"></div>
+<div id="q"></div>
+<form id="answers" autocomplete="off"><input id="ans" inputmode="numeric" aria-label="Type your answer" placeholder="?"><button id="ok">Check</button></form>
+<div id="msg" role="status"></div>
+<button id="again">New round</button>
+<div id="gift" role="dialog" aria-modal="true" aria-label="Surprise" hidden><div id="prize"></div><h2>Surprise!</h2><div id="won"></div><button id="go">Keep going</button></div>
+</main>
+<script>
+const $=id=>document.getElementById(id),rnd=(a,b)=>a+(Math.random()*(b-a+1)|0);
+let op="+",speed=0.5,n,score,ans,timer;
+function pick(box,items,set,cur){
+  $(box).innerHTML="";
+  items.forEach(([label,v])=>{const b=document.createElement("button");b.textContent=label;b.setAttribute("aria-pressed",v===cur);b.onclick=()=>{if(["\u00d7","\u00f7","mix"].includes(v)){$("msg").textContent="\ud83d\udd12 Available in the full version";return}set(v);start()};$(box).appendChild(b)});
+}
+// a random number whose digit count is between the two chosen limits
+function num(){
+  let lo=+$("dmin").value,hi=+$("dmax").value;if(lo>hi)[lo,hi]=[hi,lo];
+  const d=rnd(lo,hi);return rnd(d===1?1:10**(d-1),10**d-1);
+}
+// builds the list of flashed terms and sets the answer
+function make(){
+  const o=op,count=+$("cnt").value;
+  const list=[],factor=()=>Math.max(2,num());
+  if(o==="+"){ans=0;for(let k=0;k<count;k++){const v=num();ans+=v;list.push(k?`+${v}`:`${v}`)}}
+  else if(o==="\u2212"){
+    const subs=Array.from({length:count-1},num);
+    ans=num();list.push(`${subs.reduce((t,v)=>t+v,ans)}`,...subs.map(v=>`\u2212${v}`));
+  }
+  else if(o==="\u00b1"){ans=0;for(let k=0;k<count;k++){const v=num(),minus=v<=ans&&Math.random()<.4;ans+=minus?-v:v;list.push(minus?`\u2212${v}`:k?`+${v}`:`${v}`)}}
+  return list;
+}
+// every 10 correct answers (across rounds) unlocks a surprise
+const PRIZES=[["\ud83c\udfc6","Golden Cup"],["\ud83d\ude80","Space Rocket"],["\ud83e\udd81","Brave Lion"],["\ud83d\udc51","Math King Crown"],["\ud83d\udc8e","Rare Diamond"],["\ud83e\udd16","Smart Robot"],["\u26bd","Champion Ball"],["\ud83e\udd96","Mighty Dino"]];
+let total=0;try{total=+localStorage.getItem("mathTrialTotal")||0}catch(e){}
+function goal(){const won=Math.floor(total/10);$("goal").textContent=`\ud83c\udf81 Next surprise: ${total%10}/10`+(won?` \u00b7 Prizes: ${PRIZES.slice(0,won).map(p=>p[0]).join("")}`:"")}
+function surprise(){
+  const won=total/10,[icon,name]=PRIZES[(won-1)%PRIZES.length];
+  $("prize").textContent=icon;$("won").textContent=`You won the ${name}!`;$("gift").hidden=false;
+  for(let k=0;k<30;k++){
+    const d=document.createElement("span");d.className="drop";d.textContent=["\ud83c\udf89","\u2b50","\ud83c\udf88","\ud83c\udf6c",icon][k%5];
+    d.style.left=Math.random()*92+"%";d.style.animationDelay=Math.random()*1.5+"s";d.style.animationFillMode="both";
+    $("gift").appendChild(d);setTimeout(()=>d.remove(),4500);
+  }
+  $("go").focus();
+}
+$("go").onclick=()=>{$("gift").hidden=true;ask()};
+function ask(){
+  if(n===10){$("q").textContent="\u2b50".repeat(score>=9?3:score>=6?2:1);$("answers").hidden=true;$("msg").textContent=`You got ${score} out of 10`;$("info").textContent="";return}
+  $("info").textContent=`Question ${n+1} of 10 \u2014 Correct: ${score}`;$("msg").textContent="";
+  const i=$("ans");i.value="";i.className="";i.disabled=true;$("ok").disabled=true;$("answers").hidden=false;
+  flash(make(),()=>{i.disabled=false;$("ok").disabled=false;i.focus()});
+}
+// optional spoken numbers, using the phone's own voice
+let voice=false,run=0;
+function say(text,done){
+  const words=text.replace("+","plus ").replace("\u2212","minus ").replace("\u00d7","times ").replace("\u00f7","divided by ");
+  const u=new SpeechSynthesisUtterance(words);u.lang="en-US";u.onend=u.onerror=done;speechSynthesis.speak(u);
+}
+$("voice").onclick=()=>{
+  if(!window.speechSynthesis){$("msg").textContent="Voice is not supported in this browser";return}
+  voice=!voice;$("voice").textContent=voice?"\ud83d\udd0a Voice: On":"\ud83d\udd08 Voice: Off";$("voice").setAttribute("aria-pressed",voice);start();
+};
+// terms appear one at a time at the chosen speed
+function flash(list,done){
+  const ms=speed*1000;let k=0;
+  const show=()=>{
+    if(k===list.length){$("q").textContent="= ?";done();return}
+    const text=list[k++],me=run,began=Date.now();$("q").textContent=text;
+    let moved=false;
+    const blank=()=>{$("q").textContent="\u00a0";timer=setTimeout(show,Math.max(150,ms/2))};
+    if(!voice){timer=setTimeout(blank,ms);return}
+    // with voice on, wait until the number has been said and the chosen time has passed
+    const after=()=>{if(moved||me!==run)return;moved=true;clearTimeout(timer);timer=setTimeout(blank,Math.max(0,ms-(Date.now()-began)))};
+    say(text,after);timer=setTimeout(after,6000);
+  };
+  $("q").textContent="Ready";timer=setTimeout(show,800);
+}
+$("answers").onsubmit=e=>{
+  e.preventDefault();const i=$("ans");
+  if(i.disabled)return;
+  // accept Arabic-Indic digits too
+  const t=i.value.trim().replace(/[\u0660-\u0669]/g,d=>"\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669".indexOf(d));
+  if(!/^\d+$/.test(t)){$("msg").textContent="Type a number first";return}
+  const right=BigInt(t)===BigInt(ans);i.disabled=true;$("ok").disabled=true;i.className=right?"ok":"no";
+  if(right){score++;$("msg").textContent="Well done!"}else $("msg").textContent=`The correct answer is ${ans}`;
+  n++;
+  if(right){total++;try{localStorage.setItem("mathTrialTotal",total)}catch(e){}goal()}
+  timer=setTimeout(right&&total%10===0?surprise:ask,1500);
+};
+function start(){
+  run++;if(window.speechSynthesis)speechSynthesis.cancel();clearTimeout(timer);n=0;score=0;$("gift").hidden=true;goal();
+  pick("ops",[["Add","+"],["Subtract","\u2212"],["\ud83d\udd12 Multiply","\u00d7"],["\ud83d\udd12 Divide","\u00f7"],["Add & Subtract","\u00b1"],["\ud83d\udd12 Mixed","mix"]],v=>op=v,op);
+  speed=+$("sec").value;
+  ask();
+}
+["sec","dmin","dmax","cnt"].forEach(id=>$(id).onchange=start);
+$("again").onclick=start;start();
+</script>
+
+</body>
+</html>
